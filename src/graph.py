@@ -1,4 +1,8 @@
 from src.fetcher import fetch_online_dependencies, parse_requirements_file
+import subprocess
+import shutil
+import webbrowser
+import urllib.parse
 
 def load_test_graph(filepath):
     """Читает граф из тестового файла формата 'A: B C'"""
@@ -47,12 +51,17 @@ def build_graph(start_node, max_depth, mode, config, test_data):
 def _calculate_in_degrees(graph):
     """Подсчитывает входящие степени для каждого узла."""
     in_degree = {node: 0 for node in graph}
+    missing_nodes = []
+
     for node, deps in graph.items():
         for dep in deps:
             if dep not in in_degree:
                 in_degree[dep] = 0
-                graph[dep] = []
+                missing_nodes.append(dep)
             in_degree[dep] += 1
+    for node in missing_nodes:
+        if node not in graph:
+            graph[node] = []
     return in_degree
 
 
@@ -77,12 +86,27 @@ def get_install_order(graph, start_node):
 
     return order
 
-def generate_graphviz(graph):
-    """Генерирует текстовое описание графа для Graphviz"""
+def generate_graphviz(graph, root_package="A", root_version="latest"):
+    """Генерирует текстовое описание графа для Graphviz с версиями узлов."""
     lines = ["digraph Dependencies {"]
+    lines.append('    node [shape=box, style="rounded,filled", fillcolor=lightblue, fontname="Helvetica"];')
+    
+    all_nodes = set(graph.keys())
+    for deps in graph.values():
+        all_nodes.update(deps)
+        
+    for node in all_nodes:
+        if node == root_package:
+            version = root_version
+        else:
+            version = "latest" 
+            
+        lines.append(f'    "{node}" [label="{node}\\n({version})"];')
+        
     for node, deps in graph.items():
         for dep in deps:
-            lines.append(f'  "{node}" -> "{dep}";')
+            lines.append(f'    "{node}" -> "{dep}";')
+            
     lines.append("}")
     return "\n".join(lines)
 
@@ -125,3 +149,31 @@ def print_ascii_tree(
             visited, 
             depth + 1
         )
+
+def render_graphviz_image(dot_filename, package_name):
+    """Пытается сгенерировать PNG через системный Graphviz или онлайн"""
+    png_filename = f'{package_name}_graph.png'
+
+    dot_cmd = shutil.which("dot")
+    if dot_cmd:
+        try:
+            subprocess.run(
+                [dot_cmd, "-Tpng", dot_filename, "-o", png_filename],
+                check=True,
+                capture_output=True
+            )
+            print(f'[Graphviz] Картинка сохранена в {png_filename}')
+            return
+        except subprocess.CalledProcessError as e:
+            print(f'[Graphviz] Ошибка рендеринга: {e}')
+
+    print("[Graphviz] Открытие через онлайн визуализатор")
+    try:
+        with open(dot_filename, "r", encoding="utf-8") as f:
+            dot_code = f.read()
+        encoded_code = urllib.parse.quote(dot_code)
+        url = f'https://dreampuf.github.io/GraphvizOnline/#{encoded_code}'
+        webbrowser.open(url)
+        print("[Graphviz] Если граф не прогрузился скопируйте текст из файла")
+    except Exception as e:
+        print(f'[Graphviz] Не удалось открыть браузер: {e}')

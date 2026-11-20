@@ -6,38 +6,41 @@ import re
 HTTP_NOT_FOUND = 404
 
 def _clean_dependency_name(raw_line):
-    """Извлекает чистое имя пакета из строки"""
+    """Извлекает имя пакета и ограничение версии."""
     line = raw_line.split("#")[0].split(";")[0].strip()
     if not line or line.startswith("-"):
-        return None
+        return None, None
+        
     match = re.match(r"^([a-zA-Z0-9_\-\.]+)", line)
-    return match.group(1) if match else None
+    if not match:
+        return None, None
+    name = match.group(1)
+    
+    version_match = re.search(r"([><=!~].*)", line)
+    version = version_match.group(1).strip() if version_match else "latest"
+    
+    return name, version
 
 def parse_requirements_file(filepath):
     """Читает requirements.txt и возвращает словарь {имя:версия}."""
     dependencies = {}
     with open(filepath, "r", encoding="utf-8") as f:
         for line in f:
-            name = _clean_dependency_name(line)
+            name, version = _clean_dependency_name(line)
             if name:
-                version_match = re.search(r"([><=!~]+.*)", line)
-                if (version_match):
-                    version = version_match.group(1).strip()
-                else:
-                    version = ""
                 dependencies[name] = version
     return dependencies
 
 def _build_pypi_url(package, version):
     """Формирует URL для запроса к PyPI"""
     if not version or version == "latest":
-        return f'https://pypi.tuna.tsinghua.edu.cn/pypi/{package}/json'
-    return f'https://pypi.tuna.tsinghua.edu.cn/pypi/{package}/{version}/json'
+        return f'https://pypi.org/pypi/{package}/json'
+    return f'https://pypi.org/pypi/{package}/{version}/json'
 
 def _download_json(url):
     """Скачивает JSON с сервера и обрабатывает сетевые ошибки"""
     try:
-        with urllib.request.urlopen(url, timeout=10) as response:
+        with urllib.request.urlopen(url, timeout=60) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code == HTTP_NOT_FOUND:
@@ -58,7 +61,7 @@ def fetch_online_dependencies(package, version):
     cleaned_deps = set()
 
     for dep in requires_dist:
-        name = _clean_dependency_name(dep)
+        name, _ = _clean_dependency_name(dep)
         if name:
             cleaned_deps.add(name)
 
